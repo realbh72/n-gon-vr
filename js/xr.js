@@ -734,12 +734,16 @@ const ngonXR = (() => {
         const pool = $("level-pool")
         try { return !!pool && pool.matches(":popover-open") } catch (error) { return false }
     }
+    //during a headset session the browser stops drawing the 2D page, so CSS fades never finish and the
+    //computed opacity can sit at 0 forever. Use the value the game set as the target instead
+    function targetStyle(el, name) {
+        return el.style[name] || getComputedStyle(el)[name]
+    }
     function isChooseVisible() {
         if (isLevelPoolOpen()) return true
         const grid = $("choose-grid")
         if (!grid || !grid.firstElementChild) return false
-        const style = getComputedStyle(grid)
-        return style.visibility !== "hidden" && style.display !== "none" && parseFloat(style.opacity) > 0.05
+        return targetStyle(grid, "visibility") !== "hidden" && targetStyle(grid, "display") !== "none" && parseFloat(targetStyle(grid, "opacity")) > 0.05
     }
     function getMode() {
         if (ui.sub && !isChooseVisible()) return ui.sub //VR settings, game settings, tech list, eject tech
@@ -1045,7 +1049,7 @@ const ngonXR = (() => {
     function isShown(el) {
         if (!el.getClientRects().length) return false
         const style = getComputedStyle(el)
-        return style.visibility !== "hidden" && style.display !== "none" && parseFloat(style.opacity) > 0.02
+        return style.visibility !== "hidden" && style.display !== "none" && parseFloat(el.style.opacity || "1") > 0.02 //computed opacity can be stuck mid fade, see targetStyle()
     }
     function isCheckable(el) {
         return el.matches('[role="checkbox"], [role="tab"], input[type="checkbox"], input[type="radio"], .level-chip') || el.hasAttribute("aria-pressed")
