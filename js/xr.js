@@ -570,7 +570,9 @@ const ngonXR = (() => {
         return scratch.content.textContent.replace(/ /g, " ").replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim()
     }
 
-    //draw a menu: {title, text, items: [{id, label, sub, onPress, accent, disabled}]}
+    //draw a menu: {title, text, items: [...]}
+    //an item is a button {id, label, sub, onPress, accent, disabled, big, checkable, checked},
+    //a read only card {id, label, sub, info: true} or a paragraph {id, kind: "text", text}
     function drawMenu(panel, spec) {
         const ctx = panel.ctx, W = panel.canvas.width, H = panel.canvas.height
         ctx.clearRect(0, 0, W, H)
@@ -595,52 +597,95 @@ const ngonXR = (() => {
         const placed = []
         let x = pad, rowHeight = 0, page = 0
         const startY = y
+        const labelOf = item => (item.checked && !item.checkable ? "✓ " : "") + item.label
+        const BOX = 40 //room for a checkbox in front of a checkable label
+        const drawBox = (bx, cy, item) => {
+            roundRect(ctx, bx, cy - 13, 26, 26, 5)
+            ctx.lineWidth = 3
+            ctx.strokeStyle = item.disabled ? "#777" : "#e9f1f5"
+            if (item.checked) { ctx.fillStyle = item.disabled ? "#777" : "#8ff0b6"; ctx.fill() }
+            ctx.stroke()
+            if (item.checked) {
+                ctx.beginPath()
+                ctx.moveTo(bx + 6, cy)
+                ctx.lineTo(bx + 11, cy + 6)
+                ctx.lineTo(bx + 20, cy - 6)
+                ctx.lineWidth = 4
+                ctx.strokeStyle = "#0e2a1a"
+                ctx.stroke()
+            }
+        }
         for (const item of spec.items) {
+            if (item.kind === "text") { //a paragraph, split into lines so a long one can run over several pages
+                ctx.font = "25px Arial"
+                if (x !== pad) { x = pad; y += rowHeight + 14; rowHeight = 0 }
+                for (const line of wrap(ctx, item.text, W - 2 * pad)) {
+                    if (y + 31 > bottom - navHeight) { page++; y = startY }
+                    placed.push({ item, line, x: pad, y, w: W - 2 * pad, h: 31, page })
+                    y += 31
+                }
+                y += 10
+                continue
+            }
             let w, h, lines = null
-            if (item.sub) {
+            if (item.sub || item.info) {
                 ctx.font = "24px Arial"
-                lines = wrap(ctx, item.sub, W - 2 * pad - 40).slice(0, item.subLines || 4)
+                lines = item.sub ? wrap(ctx, item.sub, W - 2 * pad - 40).slice(0, item.subLines || 4) : []
                 w = W - 2 * pad
                 h = 64 + lines.length * 29
             } else {
                 ctx.font = item.big ? "bold 40px Arial" : "bold 30px Arial"
-                w = Math.max(item.big ? 300 : 150, ctx.measureText(item.label).width + 56)
+                w = Math.min(W - 2 * pad, Math.max(item.big ? 300 : 150, ctx.measureText(labelOf(item)).width + 56 + (item.checkable ? BOX : 0)))
                 h = item.big ? 92 : 74
             }
             if (x + w > W - pad + 1) { x = pad; y += rowHeight + 14; rowHeight = 0 } //next row
             if (y + h > bottom - navHeight) { page++; x = pad; y = startY; rowHeight = 0 } //next page
             placed.push({ item, x, y, w, h, lines, page })
-            if (item.sub) { y += h + 14; rowHeight = 0; x = pad } else { x += w + 14; rowHeight = Math.max(rowHeight, h) }
+            if (lines) { y += h + 14; rowHeight = 0; x = pad } else { x += w + 14; rowHeight = Math.max(rowHeight, h) }
         }
         const pages = placed.length ? placed[placed.length - 1].page + 1 : 1
         spec.page = Math.min(spec.page || 0, pages - 1)
         panel.buttons = []
+        let used = startY
         for (const p of placed) {
             if (p.page !== spec.page) continue
             const { item } = p
-            const isHover = panel.hover === item.id && !item.disabled
+            used = Math.max(used, p.y + p.h)
+            if (p.line !== undefined) {
+                ctx.font = "25px Arial"
+                ctx.fillStyle = "#c4d3db"
+                ctx.fillText(p.line, p.x, p.y + 3)
+                continue
+            }
+            const isHover = !item.info && panel.hover === item.id && !item.disabled
             roundRect(ctx, p.x, p.y, p.w, p.h, 16)
-            ctx.fillStyle = item.disabled ? "rgba(60,64,70,0.6)" : isHover ? "rgba(70,150,190,0.95)" : item.accent || "rgba(42,52,66,0.95)"
+            ctx.fillStyle = item.info ? "rgba(28,34,44,0.95)" : item.disabled ? "rgba(60,64,70,0.6)" : isHover ? "rgba(70,150,190,0.95)" : item.checked ? "rgba(34,118,74,0.95)" : item.accent || "rgba(42,52,66,0.95)"
             ctx.fill()
-            if (isHover) {
+            if (isHover || (item.checked && !item.disabled)) {
                 ctx.lineWidth = 4
-                ctx.strokeStyle = "#bfefff"
+                ctx.strokeStyle = isHover ? "#bfefff" : "#8ff0b6"
                 ctx.stroke()
             }
             ctx.fillStyle = item.disabled ? "#888" : "#f2f7fa"
             if (p.lines) {
                 ctx.font = "bold 30px Arial"
-                ctx.fillText(item.label, p.x + 20, p.y + 16, p.w - 40)
+                const box = item.checkable ? BOX : 0
+                if (box) drawBox(p.x + 20, p.y + 31, item)
+                ctx.fillStyle = item.disabled ? "#888" : "#f2f7fa"
+                ctx.fillText(labelOf(item), p.x + 20 + box, p.y + 16, p.w - 40 - box)
                 ctx.font = "24px Arial"
                 ctx.fillStyle = item.disabled ? "#777" : "#c4d3db"
                 p.lines.forEach((line, i) => ctx.fillText(line, p.x + 20, p.y + 58 + i * 29))
             } else {
                 ctx.font = item.big ? "bold 40px Arial" : "bold 30px Arial"
-                ctx.textAlign = "center"
-                ctx.fillText(item.label, p.x + p.w / 2, p.y + (p.h - (item.big ? 40 : 30)) / 2 + 2)
-                ctx.textAlign = "left"
+                const box = item.checkable ? BOX : 0
+                const textWidth = Math.min(ctx.measureText(labelOf(item)).width, p.w - 24 - box)
+                const left = p.x + (p.w - textWidth - box) / 2
+                if (box) drawBox(left, p.y + p.h / 2, item)
+                ctx.fillStyle = item.disabled ? "#888" : "#f2f7fa"
+                ctx.fillText(labelOf(item), left + box, p.y + (p.h - (item.big ? 40 : 30)) / 2 + 2, p.w - 24 - box)
             }
-            panel.buttons.push({ id: item.id, x: p.x, y: p.y, w: p.w, h: p.h, onPress: item.onPress, disabled: item.disabled })
+            if (!item.info) panel.buttons.push({ id: item.id, x: p.x, y: p.y, w: p.w, h: p.h, onPress: item.onPress, disabled: item.disabled })
         }
         if (pages > 1) {
             const navY = bottom - navHeight + 10
@@ -664,7 +709,7 @@ const ngonXR = (() => {
             ctx.textAlign = "left"
         }
         //shrink the panel to what is on it, then paint the background underneath
-        let used = y
+        if (pages === 1) used = Math.max(used, y)
         for (const button of panel.buttons) used = Math.max(used, button.y + button.h)
         const cropHeight = Math.min(H, Math.max(240, used + 32))
         panel.crop = cropHeight / H
@@ -685,14 +730,19 @@ const ngonXR = (() => {
     const $ = id => document.getElementById(id)
     let chooseDirty = true
     let chooseSpec = null
+    function isLevelPoolOpen() { //the level pool is a popover on top of the training picker
+        const pool = $("level-pool")
+        try { return !!pool && pool.matches(":popover-open") } catch (error) { return false }
+    }
     function isChooseVisible() {
+        if (isLevelPoolOpen()) return true
         const grid = $("choose-grid")
         if (!grid || !grid.firstElementChild) return false
         const style = getComputedStyle(grid)
         return style.visibility !== "hidden" && style.display !== "none" && parseFloat(style.opacity) > 0.05
     }
     function getMode() {
-        if (ui.settingsOpen && !isChooseVisible()) return "settings"
+        if (ui.sub && !isChooseVisible()) return ui.sub //VR settings, game settings, tech list, eject tech
         if (typeof levelEditor !== "undefined" && levelEditor.isActive) return "unsupported"
         if (typeof build !== "undefined" && build.isExperimentSelection) return "unsupported"
         if (isChooseVisible()) return "choose"
@@ -754,7 +804,7 @@ const ngonXR = (() => {
     let savedFps = null
     let lastHealth = null
     const stats = { fps: 0, tickMs: 0, frames: 0, last: 0 }
-    const ui = { settingsOpen: false, pressCooldown: 0, mode: "", modeChangedAt: 0, statusText: "" }
+    const ui = { sub: null, cached: null, pressCooldown: 0, mode: "", modeChangedAt: 0, statusText: "" }
 
     async function start(mode = "immersive-vr") {
         if (session) return
@@ -820,7 +870,7 @@ const ngonXR = (() => {
         lastFrameTime = 0
         tickAccumulator = 0
         lastHealth = null
-        ui.settingsOpen = false
+        ui.sub = null
         document.body.classList.add("xr-presenting")
         session.requestAnimationFrame(onXRFrame)
     }
@@ -985,24 +1035,205 @@ const ngonXR = (() => {
         hands: "HANDS: point with your right hand to aim · right index pinch = fire · right middle pinch = field · left index pinch and drag = move (drag up to jump, down to crouch) · left middle / ring pinch = next / previous gun · look at your left palm for the wrist menu, poke it with your right finger",
         controllers: "CONTROLLERS: aim with the right controller · trigger = fire · grip = field · left stick = move · A / X or stick up = jump · right stick = switch gun · B = next gun · Y = pause",
     }
+    //read any of the game's html menus into a VR menu: clickable things become buttons,
+    //text between them becomes paragraphs, checkboxes and selected options show as ticked
+    const CLICKABLE = 'button, [onclick], [role="button"], [role="checkbox"], [role="tab"], [role="option"], [role="menuitem"], input[type="checkbox"], input[type="radio"], input[type="button"], input[type="submit"], [popovertarget], [data-level], #exit, [id^="choose-"]'
+    const SKIPPED = 'a[href], select, textarea, input, script, style, template, img, svg, canvas, video, audio' //links leave the page and text fields need a keyboard
+    function cleanText(text) {
+        return String(text || "").replace(/ /g, " ").replace(/[ \t]+/g, " ").replace(/ *\n */g, "\n").replace(/\n{2,}/g, "\n").trim()
+    }
+    function isShown(el) {
+        if (!el.getClientRects().length) return false
+        const style = getComputedStyle(el)
+        return style.visibility !== "hidden" && style.display !== "none" && parseFloat(style.opacity) > 0.02
+    }
+    function isCheckable(el) {
+        return el.matches('[role="checkbox"], [role="tab"], input[type="checkbox"], input[type="radio"], .level-chip') || el.hasAttribute("aria-pressed")
+    }
+    function isChecked(el) {
+        if (el.matches('input[type="checkbox"], input[type="radio"]')) return el.checked
+        if (el.classList.contains("level-chip")) return !el.classList.contains("level-chip-out") //in the level pool
+        if (["aria-checked", "aria-pressed", "aria-selected", "aria-current"].some(name => el.getAttribute(name) === "true")) return true
+        return /selected/.test(el.getAttribute("class") || "")
+    }
+    //orb icons are empty elements, say what they are instead: "2 fewer heal ammo each level"
+    function orbName(el) {
+        const help = el.getAttribute("data-help") || ""
+        return help.startsWith("orb-") && !el.textContent.trim() ? help.slice(4) : null
+    }
+    function separator(el) { //what goes around an element's text: nothing inline, a space in a flex row (like the level pool's route), a line break for blocks
+        if (getComputedStyle(el).display.startsWith("inline")) return ""
+        const parent = el.parentElement && getComputedStyle(el.parentElement)
+        return parent && parent.display.includes("flex") && parent.flexDirection.startsWith("row") ? " " : "\n"
+    }
+    function textOf(node, withOrbs = true) { //like innerText, with orbs named
+        let out = ""
+        for (const child of node.childNodes) {
+            if (child.nodeType === Node.TEXT_NODE) { out += child.textContent; continue }
+            if (child.nodeType !== Node.ELEMENT_NODE) continue
+            if (child.tagName === "BR") { out += "\n"; continue }
+            const orb = orbName(child)
+            if (orb) { if (withOrbs) out += ` ${orb} `; continue }
+            if (child.matches(SKIPPED) || !isShown(child)) continue
+            const gap = separator(child)
+            out += gap + textOf(child, withOrbs) + gap
+        }
+        return out
+    }
+    function readMenu(root) {
+        const entries = []
+        let text = ""
+        const flush = () => {
+            const clean = cleanText(text)
+            if (clean && /[a-z0-9]/i.test(clean)) entries.push({ kind: "text", text: clean })
+            text = ""
+        }
+        const visit = node => {
+            for (const child of node.childNodes) {
+                if (child.nodeType === Node.TEXT_NODE) { text += child.textContent; continue }
+                if (child.nodeType !== Node.ELEMENT_NODE) continue
+                if (child.tagName === "BR") { text += "\n"; continue }
+                const orb = orbName(child)
+                if (orb) { text += ` ${orb} `; continue }
+                if (!isShown(child)) continue
+                if (child.matches(CLICKABLE)) {
+                    if (child.matches('a[target="_blank"], input[type="file"]')) continue
+                    flush()
+                    entries.push({ kind: "button", el: child })
+                    continue
+                }
+                if (child.matches(".research-card, .cancel-card")) { //greyed out research or cancel in a draft
+                    flush()
+                    entries.push({ kind: "button", el: child, disabled: true })
+                    continue
+                }
+                if (child.matches('[role="meter"], [role="progressbar"]')) { //the difficulty readout
+                    const now = child.getAttribute("aria-valuenow"), max = child.getAttribute("aria-valuemax")
+                    if (now !== null) {
+                        flush()
+                        entries.push({ kind: "text", text: `${child.getAttribute("aria-label") || "value"}: ${now}${max !== null ? " / " + max : ""}` })
+                    }
+                    continue
+                }
+                if (child.matches(SKIPPED)) continue
+                const gap = separator(child)
+                text += gap
+                visit(child)
+                text += gap
+            }
+        }
+        visit(root)
+        flush()
+        const reasons = new Set() //why options are greyed out, said once instead of on every option
+        const items = entries.map((entry, i) => {
+            if (entry.kind === "text") return { id: "text-" + i, kind: "text", text: entry.text }
+            const el = entry.el
+            const full = cleanText(textOf(el))
+            const titleEl = el.querySelector(".grid-title")
+            let label, sub
+            if (titleEl) { //a draft card: the title, then its description
+                label = cleanText(textOf(titleEl, false))
+                const at = full.indexOf(label)
+                sub = at === -1 ? full : full.slice(at + label.length)
+            } else {
+                const lines = full.split("\n")
+                label = lines[0]
+                sub = lines.slice(1).join(" ")
+            }
+            if (!label && el.labels && el.labels[0]) label = cleanText(el.labels[0].innerText)
+            label = (label || el.getAttribute("aria-label") || el.dataset.level || el.value || "?").replace(/\s+/g, " ").trim()
+            const disabled = entry.disabled || el.disabled === true || el.getAttribute("aria-disabled") === "true"
+            if (disabled && el.title) reasons.add(el.title.trim())
+            return { id: "choice-" + i, label, sub: cleanText(sub).replace(/\s+/g, " "), checkable: isCheckable(el), checked: isChecked(el), disabled, onPress: () => el.click() }
+        })
+        if (reasons.size) items.splice(items[0] && items[0].kind === "text" ? 1 : 0, 0, { id: "reasons", kind: "text", text: "greyed out: " + [...reasons].join(" · ") })
+        return items
+    }
+    function menuTitle(root, poolOpen) {
+        if (poolOpen) return "level pool"
+        if (root.querySelector(".difficulty-options-grid")) return "difficulty"
+        if (root.querySelector(".training-picker")) return "levels"
+        if (root.querySelector(".constraint-module")) return "constraint"
+        return "choose"
+    }
+
+    //the pause menu's tech list with descriptions, read only
+    function describe(thing) {
+        try { return htmlToText(thing.descriptionFunction ? thing.descriptionFunction() : thing.description) } catch (error) { return "" }
+    }
+    function techSpec() {
+        const items = []
+        try {
+            const field = m.fieldUpgrades[m.fieldMode]
+            if (field) items.push({ id: "t-field", label: "field: " + field.name, sub: describe(field), info: true, subLines: 5 })
+            for (const index of b.inventory) {
+                const gun = b.guns[index]
+                if (gun) items.push({ id: "t-gun-" + index, label: "gun: " + gun.name, sub: describe(gun), info: true, subLines: 5 })
+            }
+            tech.tech.forEach((t, i) => {
+                if (t.count > 0 && !t.isInstant) items.push({ id: "t-" + i, label: t.name + (t.count > 1 ? ` (${t.count}x)` : ""), sub: describe(t), info: true, subLines: 5 })
+            })
+        } catch (error) {
+            console.error(error)
+        }
+        if (items.length === 0) items.push({ id: "t-none", kind: "text", text: "no tech yet" })
+        items.push({ id: "back", label: "back", big: true, accent: "rgba(30,110,80,0.95)", onPress: () => { ui.sub = null } })
+        return { title: "tech", items, page: 0 }
+    }
+
+    //paradigm shift lets you eject tech from the pause menu, this presses the same cards
+    function canEjectTech() {
+        return typeof tech !== "undefined" && tech.isPauseEjectTech && !simulation.isChoosing && m.immuneCycle < m.cycle
+    }
+    function ejectSpec() {
+        const items = []
+        if (canEjectTech()) {
+            tech.tech.forEach((t, i) => {
+                const card = $(`${i}-pause-tech`)
+                if (t.count > 0 && !t.isInstant && card && card.onclick) {
+                    items.push({ id: "e-" + i, label: t.name + (t.count > 1 ? ` (${t.count}x)` : ""), onPress: () => { card.click(); ui.cached = null } })
+                }
+            })
+        }
+        const cost = typeof tech !== "undefined" && tech.pauseEjectTech ? tech.pauseEjectTech.toFixed(1) : "?"
+        items.push({ id: "back", label: "back", big: true, accent: "rgba(30,110,80,0.95)", onPress: () => { ui.sub = null } })
+        return { title: "eject tech", text: items.length > 1 ? `ejecting a tech banishes it and costs ${cost} health` : "nothing can be ejected right now", textLines: 2, items, page: 0 }
+    }
+
     function menuSpec(mode) {
         const exitItem = { id: "exit-vr", label: "exit VR", onPress: stop }
-        const settingsItem = { id: "settings", label: "VR settings", onPress: () => { ui.settingsOpen = true } }
+        const settingsItem = { id: "settings", label: "VR settings", onPress: () => { ui.sub = "settings" } }
+        const gameSettingsItem = { id: "game-settings", label: "game settings", onPress: () => { ui.sub = "game" } }
+        const backItem = { id: "back", label: "back", big: true, accent: "rgba(30,110,80,0.95)", onPress: () => { ui.sub = null } }
         if (mode === "title") {
             const items = [{ id: "start", label: "START", big: true, accent: "rgba(30,110,80,0.95)", onPress: () => simulation.startGame() }]
             const continueButton = $("continue-button")
             if (continueButton && getComputedStyle(continueButton).display !== "none") items.push({ id: "continue", label: "continue", big: true, onPress: () => saveGame.continueRun() })
-            items.push({ id: "community", label: "community levels", onPress: () => level.chooseCommunityTraining() }, settingsItem, exitItem)
+            items.push({ id: "community", label: "community levels", onPress: () => level.chooseCommunityTraining() }, gameSettingsItem, settingsItem, exitItem)
             return { title: "n-gon VR", text: `${controlsHelp.hands}\n${controlsHelp.controllers}`, textLines: 9, items }
         }
         if (mode === "pause") {
             const tech = htmlToText($("right-HUD") ? $("right-HUD").innerHTML : "").split("\n").filter(Boolean)
-            return {
-                title: "PAUSED",
-                text: tech.length ? "tech: " + tech.join(" · ") : "no tech yet",
-                textLines: 8,
-                items: [{ id: "resume", label: "resume", big: true, accent: "rgba(30,110,80,0.95)", onPress: resumeGame }, settingsItem, { id: "recenter", label: "recenter", onPress: () => { needsRecenter = true } }, exitItem]
-            }
+            const items = [{ id: "resume", label: "resume", big: true, accent: "rgba(30,110,80,0.95)", onPress: resumeGame }]
+            items.push({ id: "tech-list", label: "tech details", onPress: () => { ui.sub = "tech" } })
+            if (canEjectTech()) items.push({ id: "eject", label: "eject tech", onPress: () => { ui.sub = "eject" } })
+            items.push(gameSettingsItem, settingsItem, { id: "recenter", label: "recenter", onPress: () => { needsRecenter = true } }, exitItem)
+            return { title: "PAUSED", text: tech.length ? "tech: " + tech.join(" · ") : "no tech yet", textLines: 8, items }
+        }
+        if (mode === "game") { //the game's own settings, the same checkboxes as the title page and the pause menu
+            const ls = typeof localSettings !== "undefined" ? localSettings : {}
+            const items = [
+                { id: "g-perf", label: "performance mode", checkable: true, checked: !!ls.isHideHUD, onPress: () => build.hideHUD() },
+                { id: "g-num", label: "damage numbers", checkable: true, checked: !!ls.showDmgNumbers, onPress: () => build.showDmgNumbers() },
+                { id: "g-los", label: "line of sight", checkable: true, checked: !!ls.isLineOfSight, onPress: () => build.lineOfSight() },
+            ]
+            if (simulation.onTitlePage) items.push({ id: "g-pool", label: "level pool", onPress: () => { ui.sub = null; levelPoolMenu.showProgression() } })
+            items.push(backItem)
+            return { title: "game settings", text: "performance mode hides some effects and HUD details, line of sight lets walls block your view (low performance)", textLines: 3, items }
+        }
+        if (mode === "tech" || mode === "eject") { //built once when opened, describing every tech calls into the game
+            if (!ui.cached || ui.cached.mode !== mode) ui.cached = { mode, spec: mode === "tech" ? techSpec() : ejectSpec() }
+            return ui.cached.spec
         }
         if (mode === "settings") {
             const rates = session && session.supportedFrameRates ? Array.from(session.supportedFrameRates) : [72, 90, 120]
@@ -1028,29 +1259,26 @@ const ngonXR = (() => {
                     { id: "hands", label: settings.showHands ? "hands shown" : "hands hidden", onPress: change(() => { settings.showHands = !settings.showHands }, false) },
                     { id: "reset", label: "defaults", onPress: change(() => { Object.assign(settings, defaults); applyRefreshRate(); const { w, h } = viewSize(); shim.viewWidth = w; shim.viewHeight = h; window.dispatchEvent(new Event("resize")) }) },
                     { id: "recenter", label: "recenter", onPress: () => { needsRecenter = true } },
-                    { id: "back", label: "back", big: true, accent: "rgba(30,110,80,0.95)", onPress: () => { ui.settingsOpen = false } },
+                    backItem,
                     exitItem,
                 ]
             }
         }
         if (mode === "choose") {
-            if (chooseDirty || !chooseSpec) {
+            const poolOpen = isLevelPoolOpen()
+            const root = poolOpen ? $("level-pool") : $("choose-grid")
+            const first = root.firstElementChild
+            if (chooseDirty || !chooseSpec || chooseSpec.poolOpen !== poolOpen) {
                 chooseDirty = false
-                const grid = $("choose-grid")
-                const elements = Array.from(grid.querySelectorAll("[onclick], #exit")).filter(el => {
-                    if (el.parentElement && el.parentElement.closest("#choose-grid [onclick]")) return false //a clickable inside a clickable
-                    if (!el.getClientRects().length) return false
-                    return getComputedStyle(el).visibility !== "hidden"
-                })
-                const items = elements.map((el, i) => {
-                    const titleEl = el.querySelector(".grid-title")
-                    const full = (el.innerText || el.textContent || "").replace(/ /g, " ").trim()
-                    let label = titleEl ? titleEl.innerText.replace(/ /g, " ").trim() : full.split("\n")[0]
-                    let sub = titleEl ? full.slice(full.indexOf(titleEl.innerText.trim()) + titleEl.innerText.trim().length).trim() : full.split("\n").slice(1).join(" ").trim()
-                    label = label.replace(/\s+/g, " ") || "?"
-                    return { id: "choice-" + i, label, sub: sub.replace(/\s+/g, " "), onPress: () => el.click() }
-                })
-                chooseSpec = { title: "choose", items, page: 0 }
+                const keepPage = chooseSpec && chooseSpec.poolOpen === poolOpen && chooseSpec.first === first
+                const items = readMenu(root)
+                if (!poolOpen && typeof level !== "undefined" && level.isTrainingMenuOpen && level.isTrainingMenuOpen()) {
+                    items.push({ id: "close-training", label: "close", big: true, onPress: () => level.closeTrainingMenu() }) //the title page picker has no close button, it closes with escape
+                }
+                if (!items.some(item => item.onPress)) { //never leave you stuck in a menu with nothing to press
+                    items.push({ id: "fallback-continue", label: "continue", big: true, onPress: () => { if (typeof level !== "undefined") level.unPause() } })
+                }
+                chooseSpec = { title: menuTitle(root, poolOpen), items, page: keepPage ? chooseSpec.page : 0, poolOpen, first }
             }
             return chooseSpec
         }
@@ -1064,9 +1292,9 @@ const ngonXR = (() => {
         const items = []
         if (mode === "play") items.push({ id: "w-pause", label: "pause", onPress: pauseGame })
         else if (mode === "pause") items.push({ id: "w-resume", label: "resume", onPress: resumeGame })
-        else items.push({ id: "w-back", label: ui.settingsOpen ? "back" : "-", onPress: () => { ui.settingsOpen = false }, disabled: !ui.settingsOpen })
+        else items.push({ id: "w-back", label: ui.sub ? "back" : "-", onPress: () => { ui.sub = null }, disabled: !ui.sub })
         items.push({ id: "w-gun", label: "next gun", onPress: () => tapKey(input.key.nextGun), disabled: mode !== "play" })
-        items.push({ id: "w-settings", label: "settings", onPress: () => { if (getMode() === "play") pauseGame(); ui.settingsOpen = true } })
+        items.push({ id: "w-settings", label: "settings", onPress: () => { if (getMode() === "play") pauseGame(); ui.sub = "settings" } })
         items.push({ id: "w-recenter", label: "recenter", onPress: () => { needsRecenter = true } })
         return items
     }
@@ -1263,6 +1491,7 @@ const ngonXR = (() => {
         const mode = getMode()
         if (mode !== ui.mode) {
             ui.mode = mode
+            ui.cached = null //the tech and eject lists are read again each time they open
             ui.modeChangedAt = time
             for (const side of ["left", "right"]) {
                 hands[side].suppress = true
@@ -1463,7 +1692,7 @@ const ngonXR = (() => {
             //in menus, Y or the wrist menu closes VR settings and resumes
             for (const hand of [main, off]) {
                 if (hand.present && !hand.isHand && pressedEdge(hand, 5)) {
-                    if (ui.settingsOpen) ui.settingsOpen = false
+                    if (ui.sub) ui.sub = null
                     else if (mode === "pause") resumeGame()
                 }
             }
@@ -1483,7 +1712,8 @@ const ngonXR = (() => {
         const spec = menuSpec(mode)
         menuPanel.visible = !!spec
         if (spec) {
-            const signature = mode + "|" + spec.title + "|" + (spec.text || "") + "|" + spec.items.map(item => item.id + item.label + (item.disabled ? 1 : 0)).join(",") + "|" + menuPanel.hover + "|" + (spec.page || 0)
+            if (spec.sig === undefined) spec.sig = spec.items.map(item => item.id + "\u0001" + (item.label || "") + (item.disabled ? 1 : 0) + (item.checked ? 1 : 0) + (item.sub || item.text || "")).join("\u0002")
+            const signature = mode + "|" + spec.title + "|" + (spec.text || "") + "|" + spec.sig + "|" + menuPanel.hover + "|" + (spec.page || 0)
             if (signature !== menuPanel.signature) {
                 menuPanel.signature = signature
                 drawMenu(menuPanel, spec)
@@ -1620,7 +1850,7 @@ const ngonXR = (() => {
         background[3] = 1
         const fade = overlayColor("fade-out")
         const dmg = overlayColor("dmg")
-        const dimmed = mode === "choose" || mode === "pause" || mode === "settings" ? 0.9 : 1
+        const dimmed = mode !== "play" && mode !== "title" ? 0.9 : 1
         const screenModel = screen.frame
         const panelList = []
         if (hudLeft.visible && hudLeft.texture) panelList.push(hudLeft)
@@ -1666,6 +1896,15 @@ const ngonXR = (() => {
             drawInstances(vp, meshes.sphere)
         }
         gl.bindVertexArray(null)
+    }
+
+    //draw a mode's menu onto a fresh canvas without a headset, used by tests
+    function preview(mode = getMode()) {
+        const spec = menuSpec(mode)
+        if (!spec) return null
+        const panel = new Panel(1200, 900, 0.68)
+        drawMenu(panel, spec)
+        return { canvas: panel.canvas, crop: panel.crop, buttons: panel.buttons.map(button => button.id), spec }
     }
 
     //**********************************************************************
@@ -1720,9 +1959,12 @@ const ngonXR = (() => {
     if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", setupPage)
     else setupPage()
 
-    //the game rebuilds the draft cards in place, watch for it
-    const grid = $("choose-grid")
-    if (grid) new MutationObserver(() => { chooseDirty = true }).observe(grid, { childList: true, subtree: true, characterData: true })
+    //the game rebuilds its menus in place and toggles options with classes and aria attributes, watch for both
+    const menuObserver = new MutationObserver(() => { chooseDirty = true })
+    for (const id of ["choose-grid", "level-pool"]) {
+        const el = $(id)
+        if (el) menuObserver.observe(el, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "style", "disabled", "hidden", "aria-checked", "aria-pressed", "aria-selected", "aria-current", "aria-valuenow"] })
+    }
 
-    return { start, stop, settings, get session() { return session }, hands, screen, getMode, debug: { panels: () => ({ menuPanel, wristPanel, hudLeft, hudRight }), M4, stats } }
+    return { start, stop, settings, get session() { return session }, hands, screen, getMode, debug: { panels: () => ({ menuPanel, wristPanel, hudLeft, hudRight }), M4, stats, menuSpec, readMenu, ui, preview } }
 })();
