@@ -1459,12 +1459,42 @@ const ngonXR = (() => {
         const parts = match[1].split(",").map(s => parseFloat(s))
         return [parts[0] / 255, parts[1] / 255, parts[2] / 255, (parts.length > 3 ? parts[3] : 1) * alpha]
     }
+    //the damage flash and the fade between levels are CSS opacity transitions on full screen html overlays.
+    //The browser stops running CSS transitions while it isn't drawing the 2D page (during a headset session),
+    //so the computed opacity sticks. Run the fade here instead: read the opacity the game asked for and the
+    //transition's duration, and ease toward it
+    const overlayFades = {}
+    function transitionSeconds(style) {
+        const props = style.transitionProperty.split(",").map(p => p.trim())
+        const durations = style.transitionDuration.split(",").map(d => parseFloat(d) * (d.trim().endsWith("ms") ? 0.001 : 1) || 0)
+        for (let i = 0; i < props.length; i++) {
+            if (props[i] === "opacity" || props[i] === "all") return durations[i % durations.length]
+        }
+        return 0
+    }
     function overlayColor(id) {
         const el = $(id)
         if (!el) return [0, 0, 0, 0]
         const style = getComputedStyle(el)
-        if (style.display === "none" || style.visibility === "hidden") return [0, 0, 0, 0]
-        const color = parseColor(style.backgroundColor, parseFloat(style.opacity))
+        if (style.display === "none" || style.visibility === "hidden") {
+            delete overlayFades[id]
+            return [0, 0, 0, 0]
+        }
+        const target = parseFloat(el.style.opacity !== "" ? el.style.opacity : style.opacity) || 0
+        const now = performance.now()
+        let fade = overlayFades[id]
+        if (!fade) {
+            fade = overlayFades[id] = { from: target, to: target, start: now, duration: 0 }
+        } else if (fade.to !== target) {
+            const t = fade.duration > 0 ? Math.min(1, (now - fade.start) / fade.duration) : 1
+            fade.from = fade.from + (fade.to - fade.from) * t //start from wherever the last fade had got to
+            fade.to = target
+            fade.start = now
+            fade.duration = transitionSeconds(style) * 1000
+        }
+        const t = fade.duration > 0 ? Math.min(1, (now - fade.start) / fade.duration) : 1
+        const eased = t * t * (3 - 2 * t) //close to the css "ease" curve
+        const color = parseColor(style.backgroundColor, fade.from + (fade.to - fade.from) * eased)
         return color[3] > 0.002 ? color : [0, 0, 0, 0]
     }
 
@@ -1970,5 +2000,5 @@ const ngonXR = (() => {
         if (el) menuObserver.observe(el, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["class", "style", "disabled", "hidden", "aria-checked", "aria-pressed", "aria-selected", "aria-current", "aria-valuenow"] })
     }
 
-    return { start, stop, settings, get session() { return session }, hands, screen, getMode, debug: { panels: () => ({ menuPanel, wristPanel, hudLeft, hudRight }), M4, stats, menuSpec, readMenu, ui, preview } }
+    return { start, stop, settings, get session() { return session }, hands, screen, getMode, debug: { panels: () => ({ menuPanel, wristPanel, hudLeft, hudRight }), M4, stats, menuSpec, readMenu, ui, preview, overlayColor } }
 })();
